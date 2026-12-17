@@ -4,7 +4,7 @@
 
 - **Trang web triển khai:** https://spncvip-spnc.vercel.app
 
-## Thành viên thực hiện (Nhóm 6)
+## Thành viên thực hiện 
 
 | Họ và tên | MSSV |
 | --- | --- |
