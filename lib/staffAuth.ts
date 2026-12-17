@@ -1,0 +1,61 @@
+import "server-only";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { cookies } from "next/headers";
+
+// CV đăng nhập bằng 1 mật khẩu chung (STAFF_PASSWORD trên Vercel), chỉ so trên server
+// đăng nhập xong trình duyệt giữ cookie đã ký (HttpOnly), hết hạn 8 tiếng. đổi mật khẩu = đăng xuất hết
+
+// cookie để path / (ko chỉ /chuyen-vien) để menu biết CV đang đăng nhập
+export const COOKIE_NAME = "cv_sess";
+export const COOKIE_PATH = "/";
+// cookie của bản cũ (path /chuyen-vien), đăng xuất thì xóa luôn
+const LEGACY_COOKIE = { name: "cv_session", path: "/chuyen-vien" };
+export const SESSION_HOURS = 8;
+export const MIN_PASSWORD_LENGTH = 10;
+
+function password(): string | null {
+  const p = process.env.STAFF_PASSWORD;
+  return p && p.length >= MIN_PASSWORD_LENGTH ? p : null;
+}
+
+export function isStaffConfigured(): boolean {
+  return password() !== null;
+}
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest();
+
+export function checkPassword(input: string): boolean {
+  const p = password();
+  if (!p) return false;
+  return timingSafeEqual(sha256(input), sha256(p));
+}
+
+function sign(expires: number, p: string): string {
+  return createHmac("sha256", `cv-session:${p}`).update(String(expires)).digest("base64url");
+}
+
+export function createSessionValue(): { value: string; expires: Date } {
+  const p = password();
+  if (!p) throw new Error("Chưa đặt STAFF_PASSWORD");
+  const expires = Date.now() + SESSION_HOURS * 3600_000;
+  return { value: `${expires}.${sign(expires, p)}`, expires: new Date(expires) };
+}
+
+export async function clearStaffCookie() {
+  const jar = await cookies();
+  jar.delete({ name: COOKIE_NAME, path: COOKIE_PATH });
+  if (jar.has(LEGACY_COOKIE.name)) jar.delete(LEGACY_COOKIE);
+}
+
+export async function isStaff(): Promise<boolean> {
+  const p = password();
+  if (!p) return false;
+  const value = (await cookies()).get(COOKIE_NAME)?.value;
+  if (!value) return false;
+  const [exp, sig] = value.split(".");
+  const expires = Number(exp);
+  if (!Number.isFinite(expires) || expires < Date.now() || !sig) return false;
+  const expected = Buffer.from(sign(expires, p));
+  const given = Buffer.from(sig);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
